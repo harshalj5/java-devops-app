@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -31,15 +32,27 @@ pipeline {
                                  fingerprint: true
             }
         }
+
+        stage('Docker Build') {
+            steps {
+                sh "sudo docker build -t haryj05/java-devops-app:${BUILD_NUMBER} ."
+            }
+        }
+
+        stage('Verify Docker Image') {
+            steps {
+                sh "sudo docker image inspect haryj05/java-devops-app:${BUILD_NUMBER}"
+            }
+        }
     }
 
     post {
         success {
-            echo 'Java application built successfully!'
+            echo 'Java build and Docker image creation completed successfully!'
         }
 
         failure {
-            echo 'Build failed. Check the console output.'
+            echo 'Pipeline failed. Check the console output.'
         }
     }
 }
