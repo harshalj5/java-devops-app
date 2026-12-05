@@ -69,11 +69,39 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Ubuntu WSL') {
+            steps {
+                withCredentials([
+                    string(
+                        credentialsId: 'wsl-ssh-key-base64',
+                        variable: 'SSH_KEY_BASE64'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+                        umask 077
+
+                        SSH_KEY_FILE=$(mktemp)
+                        trap 'rm -f "$SSH_KEY_FILE"' EXIT
+
+                        printf '%s' "$SSH_KEY_BASE64" | base64 -d > "$SSH_KEY_FILE"
+                        chmod 600 "$SSH_KEY_FILE"
+
+                        ssh -i "$SSH_KEY_FILE" \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=no \
+                            devopsuser@172.31.57.81 \
+                            "bash ~/deployments/java-devops-app/deploy.sh ${BUILD_NUMBER}"
+                    '''
+                }
+            }
+        }
     }
 
     post {
         success {
-            echo 'Java build, Docker image creation and Docker Hub push completed successfully!'
+            echo 'Build, Docker Hub push and Ubuntu deployment completed successfully!'
         }
 
         failure {
