@@ -57,6 +57,7 @@ pipeline {
 
 
 
+
         stage('Docker Hub Push') {
             steps {
                 withCredentials([usernamePassword(
@@ -70,21 +71,19 @@ pipeline {
 
                         DOCKER_CONFIG_DIR=$(mktemp -d)
                         chmod 700 "$DOCKER_CONFIG_DIR"
-
                         trap 'rm -rf "$DOCKER_CONFIG_DIR"' EXIT
 
-                        echo "$DOCKER_TOKEN" | sudo env DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker login \
+                        echo "$DOCKER_TOKEN" | sudo docker --config "$DOCKER_CONFIG_DIR" login \
                             --username "$DOCKER_USER" \
                             --password-stdin
 
-                        sudo env DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
+                        sudo docker --config "$DOCKER_CONFIG_DIR" push ${DOCKER_IMAGE}:${BUILD_NUMBER}
 
-                        sudo env DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker logout
+                        sudo docker --config "$DOCKER_CONFIG_DIR" logout
                     '''
                 }
             }
         }
-
 
         stage('Deploy to Ubuntu WSL') {
             steps {
