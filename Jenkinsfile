@@ -24,6 +24,15 @@ pipeline {
             }
         }
 
+               stage('Automated Tests') {
+            steps {
+                junit 'target/surefire-reports/*.xml'
+            }
+        }
+
+     }
+        
+
         stage('Verify Build') {
             steps {
                 sh 'ls -lh target/*.jar'
