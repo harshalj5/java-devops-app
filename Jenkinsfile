@@ -24,14 +24,11 @@ pipeline {
             }
         }
 
-               stage('Automated Tests') {
+        stage('Automated Tests') {
             steps {
                 junit 'target/surefire-reports/*.xml'
             }
         }
-
-     }
-        
 
         stage('Verify Build') {
             steps {
