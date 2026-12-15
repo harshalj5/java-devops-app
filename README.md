@@ -1,14 +1,16 @@
 ﻿# Java Spring Boot CI/CD Pipeline with Jenkins, Maven and Docker
 
-## Project Overview
+## 1. Project Overview
 
-This project demonstrates an end-to-end CI/CD workflow for a Java Spring Boot REST API using Jenkins, Maven, Docker, GitHub and Docker Hub.
+This project demonstrates an end-to-end CI/CD pipeline for a Java Spring Boot REST API using Jenkins, Maven, Docker, GitHub and Docker Hub.
 
-The pipeline automates source-code checkout, application build, automated testing, artifact archiving, Docker image creation, publishing to Docker Hub, and deployment to an Ubuntu environment running under WSL2.
+The pipeline automates source-code checkout, application compilation, automated testing, artifact archiving, Docker image creation, publishing to Docker Hub, and deployment to an Ubuntu environment running under WSL2.
 
-The project is implemented locally on Windows 11 using Docker Desktop and Ubuntu WSL2.
+It also implements application health checks and automatic rollback to the previous working container if a deployment fails.
 
-## Architecture
+The project is implemented locally on Windows 11 using Docker Desktop and Ubuntu 24.04 WSL2.
+
+## 2. Architecture
 
 ```text
 Developer
@@ -34,17 +36,33 @@ Jenkins CI/CD Pipeline
     +---- Push Image to Docker Hub
     |
     v
-Ubuntu WSL2 Deployment
+SSH Connection
     |
     v
-Spring Boot Application Container
+Ubuntu WSL2 Deployment
     |
-    +---- Application API
+    +---- Pull Docker Image
     |
-    +---- Actuator Health Check
+    +---- Preserve Previous Container
+    |
+    +---- Start New Container
+    |
+    +---- Application Health Check
+    |
+    +---- Successful Deployment
+    |         |
+    |         +---- Remove Previous Container
+    |
+    +---- Failed Deployment
+              |
+              +---- Remove Failed Container
+              |
+              +---- Restore Previous Container
+              |
+              +---- Verify Rollback Health
 ```
 
-## Technology Stack
+## 3. Technology Stack
 
 | Technology | Purpose |
 |---|---|
@@ -60,9 +78,11 @@ Spring Boot Application Container
 | Windows 11 | Host operating system |
 | Docker Desktop | Local container runtime |
 | Ubuntu 24.04 WSL2 | Deployment environment |
-| SSH | Remote command execution between Jenkins and WSL |
+| SSH | Remote deployment execution |
+| Spring Boot Actuator | Application health monitoring |
+| Bash | Deployment and rollback automation |
 
-## Application Features
+## 4. Application Features
 
 The Spring Boot application exposes the following endpoints:
 
@@ -94,15 +114,15 @@ Hello! Spring Boot REST API is working.
 }
 ```
 
-## Jenkins CI/CD Pipeline Stages
+## 5. Jenkins CI/CD Pipeline
 
-The Jenkins pipeline automates the following stages:
+The Jenkins Declarative Pipeline automates the following stages:
 
-1.   Checkout:   Retrieves the latest source code from GitHub.
+1.   Checkout:   Retrieves source code from GitHub.
 2.   Build:   Compiles and packages the application using Maven.
-3.   Automated Tests:   Executes application tests and publishes JUnit test results.
+3.   Automated Tests:   Executes application tests and publishes JUnit results.
 4.   Verify Build:   Checks the generated JAR artifact.
-5.   Archive Artifacts:   Archives the generated JAR in Jenkins with fingerprinting.
+5.   Archive Artifacts:   Archives the JAR in Jenkins with fingerprinting.
 6.   Docker Build:   Creates a Docker image containing the Spring Boot application.
 7.   Verify Docker Image:   Inspects the generated Docker image.
 8.   Docker Hub Push:   Authenticates using Jenkins credentials and pushes the image to Docker Hub.
@@ -113,31 +133,31 @@ Docker images are tagged using the Jenkins build number.
 Example:
 
 ```text
-haryj05/java-devops-app:11
+haryj05/java-devops-app:12
 ```
 
-## Docker Hub Repository
+## 6. Docker Hub Repository
 
-  Repository:   https://hub.docker.com/r/haryj05/java-devops-app
+Repository: https://hub.docker.com/r/haryj05/java-devops-app
 
 Example commands:
 
-Pull the image:
+  Pull the image
 
 ```bash
-docker pull haryj05/java-devops-app:11
+docker pull haryj05/java-devops-app:12
 ```
 
-Run the application:
+  Run the application
 
 ```bash
 docker run -d \
   --name java-web-app \
   -p 8081:8081 \
-  haryj05/java-devops-app:11
+  haryj05/java-devops-app:12
 ```
 
-Access the application:
+  Access the application
 
 ```text
 http://localhost:8081/
@@ -145,27 +165,86 @@ http://localhost:8081/api/hello
 http://localhost:8081/actuator/health
 ```
 
-## Automated Deployment
+## 7. Automated Deployment
 
-The project uses an Ubuntu WSL2 environment as its local deployment target.
+The project uses Ubuntu WSL2 as its local deployment environment.
 
-Jenkins connects to Ubuntu using SSH and executes the deployment script:
+Jenkins connects to Ubuntu using SSH and remotely executes:
 
 ```text
 /home/devopsuser/deployments/java-devops-app/deploy.sh
 ```
 
-The deployment script performs the following operations:
+The deployment script accepts the Docker image tag as an argument.
 
-1. Pulls the specified Docker image from Docker Hub.
-2. Removes the previous application container, if present.
-3. Starts the new application container.
-4. Waits for the application health endpoint.
-5. Reports deployment success or failure.
+Example:
+
+```bash
+~/deployments/java-devops-app/deploy.sh 12
+```
+
+### Deployment Workflow
+
+1. Checks whether a previous rollback container already exists.
+2. Pulls the requested Docker image from Docker Hub.
+3. Preserves the currently running application container.
+4. Stops the previous application container.
+5. Starts the new application container.
+6. Performs application health checks.
+7. Removes the previous container after successful deployment.
+8. Reports deployment completion.
 
 The application is exposed on port `8081`.
 
-## Automated Testing
+## 8. Automatic Deployment Rollback
+
+Automatic rollback is implemented in the Bash deployment script.
+
+The objective is to restore the previous working application version when the newly deployed version fails its health check.
+
+### Rollback Workflow
+
+  Successful deployment
+
+- Preserve the previous application container.
+- Start the new application version.
+- Verify application health.
+- Remove the previous container.
+- Report successful deployment.
+
+  Failed deployment
+
+- Detect the failed health check.
+- Remove the failed application container.
+- Rename the preserved container back to its original name.
+- Restart the previous application version.
+- Verify the restored application's health.
+- Report rollback success or failure.
+
+### Rollback Testing
+
+The rollback mechanism was tested using two Docker image versions.
+
+| Test | Image version | Result |
+|---|---|---|
+| Existing application | Version 11 | Healthy |
+| Simulated failed deployment | Version 5 | Health check failed |
+| Rollback recovery | Version 11 | Successfully restored |
+
+  Observed rollback output:
+
+```text
+Application health check failed.
+Deployment failed. Starting rollback...
+Checking restored application health...
+Rollback successful. Previous application is healthy.
+```
+
+The rollback test confirmed that the application recovered successfully after the failed deployment.
+
+Note: This implementation uses container replacement on the same port, so a brief service interruption can occur during deployment. It is not a zero-downtime deployment strategy.
+
+## 9. Automated Testing
 
 The project includes Spring Boot application tests using JUnit and MockMvc.
 
@@ -174,19 +253,33 @@ The tests validate:
 - The home endpoint (`/`).
 - The hello REST endpoint (`/api/hello`).
 
-Jenkins publishes the test results using the JUnit test report integration.
+Jenkins publishes test results using its JUnit test report integration.
 
-  Latest verified Jenkins Build:   Build #11
+### Latest Verified Jenkins Build
 
-- Maven build: Successful
-- Automated tests: 2 passed
-- Test failures: 0
-- Docker image build: Successful
-- Docker Hub push: Successful
-- Ubuntu WSL deployment: Successful
-- Application health check: `UP`
+  Build #12 — SUCCESS
 
-## Prerequisites
+| Validation | Result |
+|---|---|
+| Maven build | Successful |
+| Automated tests | 2 passed |
+| Test failures | 0 |
+| Docker image build | Successful |
+| Docker image verification | Successful |
+| Docker Hub push | Successful |
+| SSH connection | Successful |
+| Ubuntu WSL deployment | Successful |
+| Application health check | UP |
+
+Docker image successfully published:
+
+```text
+haryj05/java-devops-app:12
+```
+
+The deployment script successfully deployed version 12 and removed the previous container after the health check passed.
+
+## 10. Prerequisites
 
 To reproduce this project locally, the following tools are required:
 
@@ -199,7 +292,7 @@ To reproduce this project locally, the following tools are required:
 - Jenkins
 - Docker Hub account
 
-## Project Setup
+## 11. Project Setup
 
 ### 1. Clone the repository
 
@@ -243,7 +336,7 @@ curl http://localhost:8081/api/hello
 curl http://localhost:8081/actuator/health
 ```
 
-## Jenkins Credentials
+## 12. Jenkins Credentials and Security
 
 The pipeline uses Jenkins credentials for:
 
@@ -252,32 +345,40 @@ The pipeline uses Jenkins credentials for:
 
 Credentials are stored in Jenkins rather than hardcoded in the application source code.
 
-## Key DevOps Concepts Demonstrated
+The pipeline uses temporary files and restricted file permissions for SSH key handling and temporary Docker authentication configuration.
+
+## 13. Key DevOps Concepts Demonstrated
 
 - CI/CD pipeline implementation using Jenkins.
 - Git and GitHub source-code integration.
 - Maven build automation.
 - Automated application testing.
-- JAR artifact archiving.
+- JAR artifact archiving and fingerprinting.
 - Docker image creation and verification.
 - Docker Hub image publishing.
 - Jenkins credential management.
 - SSH-based deployment automation.
+- Bash scripting.
 - Container lifecycle management.
 - Application health checks.
+- Deployment failure detection.
+- Automatic deployment rollback.
+- Recovery verification.
 
-## Future Enhancements
+## 14. Future Enhancements
 
 - Deploy the application to AWS EC2.
 - Implement infrastructure provisioning using Terraform.
 - Introduce Kubernetes-based deployment.
 - Add Prometheus and Grafana monitoring.
 - Implement pipeline notifications.
-- Add deployment rollback automation.
+- Introduce zero-downtime deployment strategies.
 - Improve deployment configuration and environment management.
 
 ---
 
-  Project Type:   Local DevOps CI/CD implementation
+  Project Type:   Local DevOps CI/CD Implementation
 
   Repository:   https://github.com/harshalj5/java-devops-app
+
+  Docker Hub:   https://hub.docker.com/r/haryj05/java-devops-app
