@@ -1,4 +1,4 @@
-﻿# Java Spring Boot CI/CD Pipeline with Jenkins, Maven and Docker
+# Java Spring Boot CI/CD, Automated Deployment and Observability
 
 ## 1. Project Overview
 
@@ -7,6 +7,8 @@ This project demonstrates an end-to-end CI/CD pipeline for a Java Spring Boot RE
 The pipeline automates source-code checkout, application compilation, automated testing, artifact archiving, Docker image creation, publishing to Docker Hub, and deployment to an Ubuntu environment running under WSL2.
 
 It also implements application health checks and automatic rollback to the previous working container if a deployment fails.
+
+Prometheus collects application metrics exposed through Micrometer and Spring Boot Actuator. Grafana visualizes availability, JVM memory, CPU and HTTP traffic and evaluates an application-down alert.
 
 The project is implemented locally on Windows 11 using Docker Desktop and Ubuntu 24.04 WSL2.
 
@@ -62,6 +64,18 @@ Ubuntu WSL2 Deployment
               +---- Verify Rollback Health
 ```
 
+### Monitoring architecture
+
+```text
+Spring Boot container :8081
+    | /actuator/prometheus
+    v
+Prometheus :9090 (scrape every 15s)
+    ^
+    | PromQL queries
+Grafana :3000 (dashboard and alert evaluation)
+```
+
 ## 3. Technology Stack
 
 | Technology | Purpose |
@@ -81,6 +95,9 @@ Ubuntu WSL2 Deployment
 | SSH | Remote deployment execution |
 | Spring Boot Actuator | Application health monitoring |
 | Bash | Deployment and rollback automation |
+| Micrometer | Prometheus metrics instrumentation |
+| Prometheus | Metrics collection and PromQL |
+| Grafana | Dashboards and alert evaluation |
 
 ## 4. Application Features
 
@@ -91,6 +108,7 @@ The Spring Boot application exposes the following endpoints:
 | `/` | Application welcome message |
 | `/api/hello` | Sample REST API response |
 | `/actuator/health` | Application health status |
+| `/actuator/prometheus` | Prometheus-format application metrics |
 
 ### Example API Responses
 
@@ -120,7 +138,7 @@ The Jenkins Declarative Pipeline automates the following stages:
 
 1.   Checkout:   Retrieves source code from GitHub.
 2.   Build:   Compiles and packages the application using Maven.
-3.   Automated Tests:   Executes application tests and publishes JUnit results.
+3.   Automated Tests:   Publishes JUnit results from tests executed during the Maven build.
 4.   Verify Build:   Checks the generated JAR artifact.
 5.   Archive Artifacts:   Archives the JAR in Jenkins with fingerprinting.
 6.   Docker Build:   Creates a Docker image containing the Spring Boot application.
@@ -133,7 +151,7 @@ Docker images are tagged using the Jenkins build number.
 Example:
 
 ```text
-haryj05/java-devops-app:12
+haryj05/java-devops-app:13
 ```
 
 ## 6. Docker Hub Repository
@@ -145,7 +163,7 @@ Example commands:
   Pull the image
 
 ```bash
-docker pull haryj05/java-devops-app:12
+docker pull haryj05/java-devops-app:13
 ```
 
   Run the application
@@ -154,7 +172,7 @@ docker pull haryj05/java-devops-app:12
 docker run -d \
   --name java-web-app \
   -p 8081:8081 \
-  haryj05/java-devops-app:12
+  haryj05/java-devops-app:13
 ```
 
   Access the application
@@ -163,6 +181,7 @@ docker run -d \
 http://localhost:8081/
 http://localhost:8081/api/hello
 http://localhost:8081/actuator/health
+http://localhost:8081/actuator/prometheus
 ```
 
 ## 7. Automated Deployment
@@ -180,7 +199,7 @@ The deployment script accepts the Docker image tag as an argument.
 Example:
 
 ```bash
-~/deployments/java-devops-app/deploy.sh 12
+~/deployments/java-devops-app/deploy.sh 13
 ```
 
 ### Deployment Workflow
@@ -257,10 +276,11 @@ Jenkins publishes test results using its JUnit test report integration.
 
 ### Latest Verified Jenkins Build
 
-  Build #12 — SUCCESS
+  Build #13 — SUCCESS
 
 | Validation | Result |
 |---|---|
+| End-to-end pipeline duration | 77 seconds (one observed run) |
 | Maven build | Successful |
 | Automated tests | 2 passed |
 | Test failures | 0 |
@@ -274,10 +294,10 @@ Jenkins publishes test results using its JUnit test report integration.
 Docker image successfully published:
 
 ```text
-haryj05/java-devops-app:12
+haryj05/java-devops-app:13
 ```
 
-The deployment script successfully deployed version 12 and removed the previous container after the health check passed.
+The deployment script successfully deployed version 13 and removed the previous container after the health check passed.
 
 ## 10. Prerequisites
 
@@ -334,6 +354,7 @@ docker run -d \
 curl http://localhost:8081/
 curl http://localhost:8081/api/hello
 curl http://localhost:8081/actuator/health
+http://localhost:8081/actuator/prometheus
 ```
 
 ## 12. Jenkins Credentials and Security
@@ -365,19 +386,108 @@ The pipeline uses temporary files and restricted file permissions for SSH key ha
 - Automatic deployment rollback.
 - Recovery verification.
 
-## 14. Future Enhancements
+## 14. Monitoring and Alerting
+
+Prometheus scrapes `host.docker.internal:8081/actuator/prometheus` every 15 seconds. Grafana queries Prometheus through `http://host.docker.internal:9090`.
+
+| Dashboard panel | Purpose |
+|---|---|
+| Spring Boot Application Status | Scrape availability (`up{job="spring-boot-app"}`) |
+| JVM Heap Memory Usage | Heap memory consumption |
+| Application Process CPU Usage | Process CPU utilization |
+| HTTP Requests Per Second | Application request rate |
+| Total HTTP Requests | Observed cumulative request counter |
+
+The final deployed application was observed UP, with 1/1 Prometheus targets healthy and a dashboard counter of 185 requests after test traffic. This was a functional metrics test, not a performance benchmark. The counter can reset on application restart.
+
+### Alert rule
+
+| Setting | Value |
+|---|---|
+| Rule | Spring Boot Application Down |
+| Query | `up{job="spring-boot-app"}` |
+| Threshold | Below 1 |
+| Evaluation interval | 30 seconds |
+| Pending period | 1 minute |
+| Severity | critical |
+| No data / evaluation error | NoData / Error |
+
+A controlled outage was tested on the temporary Spring Boot instance on port 8082. The alert transitioned from Pending to Firing and returned to Normal after manual application recovery. Monitoring was subsequently migrated to the deployed container on port 8081, where target health and Normal alert state were verified. The outage test was not repeated on port 8081. External notifications were not configured.
+
+## 15. Monitoring Configuration as Code
+
+```text
+monitoring/
+├── prometheus.yml
+└── grafana/
+    ├── dashboard.json
+    ├── alert-rules.yaml
+    └── datasource.yaml
+```
+
+The exported dashboard uses Grafana Dashboard Schema v2. Its instance-generated metadata was removed while retaining its dashboard identity and unchanged specification. The data source provisioning file retains the UID referenced by the dashboard and alert rule.
+
+### Local monitoring setup
+
+For a fresh Docker Desktop environment with the application running on port 8081, run the following from the repository root in PowerShell. Do not recreate existing containers with these names.
+
+```powershell
+$config = (Resolve-Path .\monitoring\prometheus.yml).Path
+docker run -d --name prometheus -p 9090:9090 --mount "type=bind,source=$config,target=/etc/prometheus/prometheus.yml,readonly" prom/prometheus:3.17.0
+docker volume create grafana-storage
+docker run -d --name grafana -p 3000:3000 --mount source=grafana-storage,target=/var/lib/grafana grafana/grafana:13.4.0
+```
+
+Open Prometheus at http://localhost:9090/targets and Grafana at http://localhost:3000. Configure the Prometheus data source with the URL and UID in `datasource.yaml`. For file provisioning, place or mount the data source YAML under `/etc/grafana/provisioning/datasources/` and the alert YAML under `/etc/grafana/provisioning/alerting/` in a fresh Grafana instance. Import the dashboard JSON using a compatible Grafana version, preserving its identity so the alert can link to panel 1. Avoid provisioning duplicate rules into the existing instance. The exported files have been reviewed, but a fresh-instance import/provisioning run and the pinned-image setup commands have not been tested.
+
+## 16. Implementation Evidence
+
+### Final deployed application (port 8081)
+
+![Jenkins build 13](docs/screenshots/jenkins-pipeline-success.png)
+
+![Prometheus deployed target](docs/screenshots/prometheus-deployment-up.png)
+
+![Grafana deployed dashboard](docs/screenshots/grafana-deployment-dashboard.png)
+
+![Grafana HTTP traffic](docs/screenshots/grafana-deployment-traffic.png)
+
+![Grafana alert Normal](docs/screenshots/grafana-deployment-alert-normal.png)
+
+### Initial monitoring and controlled outage (port 8082)
+
+![Initial Prometheus target](docs/screenshots/prometheus-target-up.png)
+
+![Initial dashboard UP](docs/screenshots/grafana-dashboard-up.png)
+
+![Dashboard during outage](docs/screenshots/grafana-dashboard-down.png)
+
+![Alert firing](docs/screenshots/grafana-alert-firing.png)
+
+![Alert state history](docs/screenshots/grafana-alert-history.png)
+
+## 17. Limitations
+
+- Local Windows/Docker Desktop/WSL2 lab, not a production or AWS deployment.
+- Jenkins builds were manually triggered; automatic GitHub webhook triggering was not configured.
+- Full Jenkins reproduction requires a Docker-capable Jenkins agent, Maven tool configuration, Docker Hub and SSH credentials, a reachable WSL SSH server and the deployment script at the documented path. The script is maintained locally outside this repository at this stage.
+- SSH host verification is disabled in the lab pipeline; production use requires trusted host keys. Docker socket access is privileged.
+- Same-port replacement can cause brief downtime. External alert notifications, fresh-instance provisioning and production security hardening remain untested or unimplemented.
+
+## 18. Future Enhancements
 
 - Deploy the application to AWS EC2.
 - Implement infrastructure provisioning using Terraform.
 - Introduce Kubernetes-based deployment.
-- Add Prometheus and Grafana monitoring.
+- Validate fresh-instance monitoring provisioning and configure external alert notifications.
+- Add automatic GitHub build triggers and SSH host verification.
 - Implement pipeline notifications.
 - Introduce zero-downtime deployment strategies.
 - Improve deployment configuration and environment management.
 
 ---
 
-  Project Type:   Local DevOps CI/CD Implementation
+  Project Type:   Local DevOps CI/CD and Observability Implementation
 
   Repository:   https://github.com/harshalj5/java-devops-app
 

@@ -1,0 +1,66 @@
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: spring-boot-alerts
+      folder: DevOps Monitoring
+      interval: 30s
+      rules:
+        - uid: fg7cs1x5oqpkwb
+          title: Spring Boot Application Down
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: bg7c9eax2o0sga
+              model:
+                editorMode: code
+                expr: up{job="spring-boot-app"}
+                instant: true
+                intervalMs: 1000
+                legendFormat: __auto
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          dashboardUid: admrhcg
+          panelId: 1
+          noDataState: NoData
+          execErrState: Error
+          for: 1m
+          annotations:
+            __dashboardUid__: admrhcg
+            __panelId__: "1"
+            description: Prometheus has failed to scrape the Spring Boot application metrics endpoint for at least one minute. Check the application process, Actuator endpoint, network connectivity and application logs. Restore the service and verify that the Prometheus target returns to UP.
+            summary: Spring Boot application is unreachable.
+          labels:
+            application: spring-boot-app
+            environment: local
+            severity: critical
+          isPaused: false
